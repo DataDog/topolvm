@@ -1,0 +1,42 @@
+ARG BASE_IMAGE
+
+ARG BUILDER_IMAGE
+
+# Build topolvm
+FROM ${BUILDER_IMAGE} AS build-topolvm
+
+# Get argument
+ARG TOPOLVM_VERSION
+ARG TARGETARCH
+ENV GOTOOLCHAIN auto
+
+COPY . /workdir
+WORKDIR /workdir
+
+RUN touch pkg/lvmd/proto/*.go
+RUN make build-topolvm TOPOLVM_VERSION=${TOPOLVM_VERSION} GOARCH=${TARGETARCH}
+# Datadog-only binaries live in the independent datadog/ Go module.
+RUN make -C datadog build VERSION=${TOPOLVM_VERSION} GOARCH=${TARGETARCH}
+
+# TopoLVM container
+FROM $BASE_IMAGE
+
+ENV DEBIAN_FRONTEND=noninteractive
+USER root
+RUN clean-apt install \
+    btrfs-progs \
+    file \
+    xfsprogs
+
+COPY --from=build-topolvm /workdir/build/hypertopolvm /hypertopolvm
+COPY --from=build-topolvm /workdir/datadog/build/topolvm-capacity-template-controller /topolvm-capacity-template-controller
+
+RUN ln -s hypertopolvm /lvmd \
+    && ln -s hypertopolvm /topolvm-scheduler \
+    && ln -s hypertopolvm /topolvm-node \
+    && ln -s hypertopolvm /topolvm-controller
+
+COPY --from=build-topolvm /workdir/LICENSE /LICENSE
+
+USER 501
+ENTRYPOINT ["/hypertopolvm"]
